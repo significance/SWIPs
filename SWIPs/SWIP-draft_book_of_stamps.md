@@ -173,7 +173,8 @@ Applications importing a Book of Stamps SHOULD verify the batch on-chain before 
 
 ### Security considerations
 
-- **Key material.** The body contains a raw private key. Files MUST be treated with the same care as cryptocurrency wallet keys.
+- **Ephemeral key.** Each Book of Stamps contains a unique private key generated for the sole purpose of stamping chunks for that batch. The key does not hold funds and MUST NOT be reused across batches or repurposed for other operations. One key per book, one book per batch.
+- **Key material.** Although the key holds no funds, it grants control over the postage batch. Files should be handled with care to prevent unauthorised use of the batch.
 - **Untrusted sources.** Applications SHOULD warn users before importing a Book of Stamps from an untrusted origin.
 - **Transport.** Files SHOULD NOT be transmitted over unencrypted channels.
 - **Owner verification.** On import, applications SHOULD derive the Ethereum address from the private key and compare it with the `Owner` header to detect tampering.
