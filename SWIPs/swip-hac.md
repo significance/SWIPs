@@ -17,15 +17,14 @@ Within the SWIP-26 chunk type framework, HAC takes a new type id and a fixed-len
 ## Motivation
 Postage batches are divided into buckets by address prefix. A CAC lands in a bucket fixed by its content, so the first full bucket ends a batch's usefulness long before its capacity is used.
 
-Earlier proposals mine for a bucket by appending random bytes to the payload, which changes the data and forces readers to strip padding. HAC moves the freedom into the header and leaves the payload untouched.
+**HAC raises postage batch efficiency from about 2–76% of capacity to nearly 100%, cutting storage costs by roughly 24–98% depending on batch depth (about 69% at depth 20), and makes small stamps viable that standard methods cannot use.** Figures come from the model in Nonce Size, assuming a 1024-try limit, taking cost per stored chunk as inversely proportional to usable fraction.
 
-Appending bytes has three further costs:
+Earlier proposals mine for a bucket by appending random bytes to the payload, which changes the data and forces readers to strip padding. The same problem arises with encryption: changing an encrypted chunk's address means re-encrypting it under a different key and recomputing its BMT, which costs a full pass over 4096 bytes per try. HAC moves the freedom into the header and leaves the payload untouched, so each try is one hash over 42 bytes.
 
-1. **Payload change**: the span and the BMT root change with the padding, so the data no longer hashes to what its owner computed.
-2. **Format coupling**: every reader of the data must know the padding scheme and strip it.
-3. **Weak guarantees**: nothing in the chunk says which bytes are padding, so the padding is indistinguishable from content.
+Appending bytes has two further costs:
 
-A header field avoids all three. The BMT root stays the root of the plain data, and the nonce is a fixed-length field that validators already know how to skip.
+1. **Payload change**: the span and the BMT root change with the padding.
+2. **Format coupling**: every reader must know the padding scheme and strip it.
 
 ## Specification
 
@@ -287,8 +286,6 @@ The design choices prioritise:
 - Isolation: the nonce is used for bucket placement only, so it never interacts with the data, its proofs or its encoding.
 
 **Why two bytes.** A batch has at most $2^{16}$ buckets, so a 16-bit nonce can in principle reach any of them. In practice the search stops at the first free bucket, long before the field is exhausted, and the field only matters in the final fraction of a percent of a batch. A smaller field would cap the achievable fill. A larger one would add header bytes that are never used.
-
-**Why not the payload.** Any padding scheme must be agreed on by every reader and still leaves the chunk looking like data. A typed header field is explicit, fixed-length and fails fast on malformed input, as the SWIP-26 framework asks of types.
 
 **Still content addressed.** Anyone holding the content can recover the stored HAC by enumerating nonces. This enables riding on someone else's stamps; the nonce enables little else.
 
