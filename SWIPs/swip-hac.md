@@ -9,17 +9,29 @@ created: 2026-12-17
 ---
 
 ## Simple Summary
-A hash addressed chunk (HAC) is a BMT chunk whose address commits to a span and a 2-byte nonce, letting uploaders steer content addressed chunks into chosen postage batch buckets without altering their payload.
+A hash addressed chunk (HAC) is a BMT chunk whose address also commits to a 2-byte nonce, letting uploaders fill postage batch buckets without altering the payload.
 
 ## Abstract
-Within the SWIP-26 chunk type framework, HAC takes a new type id and a fixed-length header (type, version, span, nonce). HAC supersedes CAC: a CAC is a HAC with nonce 0, and CAC is to be removed in its favour. Its address is the hash of span, nonce and BMT root. The nonce only steers the chunk into a postage batch bucket and has no other meaning. HAC stays content addressed: any holder of the content can rebuild a valid HAC by searching the nonce.
+Within the SWIP-26 chunk type framework, HAC takes a new type id and a fixed-length header (type, version, span, nonce). Its address is the hash of span, nonce and BMT root. The nonce only steers the chunk into a postage batch bucket. HAC supersedes CAC, which is to be removed in its favour; HAC remains content addressed, since anyone holding the content can rebuild it by searching the nonce.
 
 ## Motivation
-Postage batches are divided into buckets by address prefix. Content addressed chunks (CAC) land in buckets fixed by their content, so the first full bucket ends a batch's usefulness long before its capacity is used.
+Postage batches are divided into buckets by address prefix. A CAC lands in a bucket fixed by its content, so the first full bucket ends a batch's usefulness long before its capacity is used.
 
-Earlier proposals mine for a bucket by appending random bytes to the payload. This perturbs the data: payload and span change, readers must strip the padding, and the same content gets unrelated addresses. HAC moves the freedom into the header and leaves the payload untouched.
+Earlier proposals mine for a bucket by appending random bytes to the payload, which changes the data and forces readers to strip padding. HAC moves the freedom into the header and leaves the payload untouched.
+
+Appending bytes has three further costs:
+
+1. **Payload change**: the span and the BMT root change with the padding, so the data no longer hashes to what its owner computed.
+2. **Format coupling**: every reader of the data must know the padding scheme and strip it.
+3. **Weak guarantees**: nothing in the chunk says which bytes are padding, so the padding is indistinguishable from content.
+
+A header field avoids all three. The BMT root stays the root of the plain data, and the nonce is a fixed-length field that validators already know how to skip.
 
 ## Specification
+
+### Chunk Structure
+
+A HAC conceptually consists of the common header (type, version), the type-specific header (span, nonce) and the payload, as in SWIP-26. The address is not part of the chunk. It is derived from the contents.
 
 ### Type Registration
 
@@ -42,9 +54,9 @@ Header: 12 bytes. Payload: BMT chunk data, as for CAC.
 
 $$\text{Address} = \mathcal{H}(\text{span} \,\|\, \text{nonce} \,\|\, \text{BMT}(\text{payload}))$$
 
-where $\mathcal{H}$ is `keccak256` and $\text{BMT}(\cdot)$ is the BMT root over the zero-padded 4096-byte payload. The preimage is 42 bytes, against 40 bytes for CAC, so HAC and CAC addresses for the same content are distinct.
+where $\mathcal{H}$ is `keccak256` and $\text{BMT}(\cdot)$ is the BMT root over the zero-padded 4096-byte payload. The preimage is 42 bytes, against 40 for CAC, so addresses differ.
 
-Figure adapted from The Book of Swarm (needs `tikz` with the `trees` library):
+Figure adapted from The Book of Swarm (needs `tikz`, `trees`):
 
 ```latex
 % requires \usepackage{tikz} and \usetikzlibrary{trees}
@@ -220,13 +232,13 @@ mpdataext/.style={data,line width=.7pt}
 ```
 
 ### Nonce Size
-Buckets are keyed by at most the first 16 address bits, so a batch has at most $2^{16}$ buckets and a 2-byte nonce is the ceiling. The uploader does not target one bucket: it increments the nonce from 0 until the address lands in any bucket with a free slot.
+A batch has at most $2^{16}$ buckets, so a 2-byte nonce is the ceiling. The uploader increments the nonce from 0 until the address lands in any bucket with a free slot.
 
-Let a bucket hold $C$ slots and let $f$ be the fraction of buckets that are full. Each try lands in a free bucket with probability $1-f$, so the expected number of tries is
+Let a bucket hold $C$ slots and $f$ be the fraction of full buckets. Each try succeeds with probability $1-f$, so the expected number of tries is
 
 $$\mathbb{E}[\text{tries}] = \frac{1}{1-f}$$
 
-Because the search always picks a free bucket, free buckets fill at equal rates. Modelling each as a Poisson process with $N \sim \text{Poisson}(\tau)$ (a mean-field approximation, $\tau$ a time parameter), utilisation $u$ and $f$ are
+Free buckets fill at equal rates. Modelling each as a Poisson process with $N \sim \text{Poisson}(\tau)$ (a mean-field approximation), utilisation $u$ and $f$ are
 
 $$u(\tau) = \frac{\mathbb{E}[\min(N, C)]}{C}, \qquad f(\tau) = \Pr[N \ge C]$$
 
@@ -236,57 +248,84 @@ $f$ against $u$ is a sigmoid. With $C = 16$ (batch depth 20, bucket depth 16) th
 |-------------|-----|-----|-----|-------|
 | expected tries | 1.0 | 2.2 | 15 | 128 |
 
-The mean over the whole fill is about 2.2 tries. Only the last slivers of a batch approach $2^{16}$. A plain CAC cannot do this: with no nonce, the first bucket overflows at about 31% utilisation ($B \cdot \Pr[\text{Poisson}(Cu) > C] = 1$ for $B = 2^{16}$).
+The mean over the whole fill is about 2.2 tries; only the last slivers of a batch approach $2^{16}$. A plain CAC has no such freedom: its first bucket overflows at about 31% utilisation.
 
 ![Buckets full and expected nonce tries against batch utilisation](assets/swip-hac/nonce-cost.svg)
+
+### Uploading
+
+An uploader fills a batch as follows:
+
+1. Split the data into 4096-byte leaves and compute each BMT root once.
+2. For each leaf, start at nonce 0 and compute the address.
+3. If the address falls in a bucket with a free slot, stamp it and record the nonce. Otherwise increment the nonce and repeat.
+4. Build the intermediate chunks over the leaf addresses with nonce 0.
+
+Because the leaf addresses are fixed once chosen, the root reference commits to every nonce. A reader needs no extra information to fetch the data.
 
 ### Validation
 A receiver:
 
 1. Checks `type = 0x02`, `version = 0x00` and a 10-byte type-specific header.
 2. Checks span and payload length as for CAC.
-3. Computes the address above and compares it with the expected address.
-
-Stamp validation is unchanged.
+3. Recomputes the address and compares it.
 
 ### Wire Representation
-Following SWIP-26:
-
 - **HAC (type=0x02, version=0)**: `payload` = span (8 bytes) || nonce (2 bytes) || BMT chunk data
-
-References to HACs are ordinary 32-byte addresses; the nonce travels with the chunk.
 
 ## Rationale
 
-**Still content addressed.** Anyone holding the content can enumerate the candidate addresses and recover the stored HAC. This enables riding on someone else's stamps, as with CAC; the nonce enables little else.
+The design choices prioritise:
 
-**Hash first.** Retrieval nearly always starts from an address and unwraps content. Verification adds two bytes of hash input, so the format is sufficient and efficient for most uses. The reverse, given content find the chunk, is satisfied by the nonce search; a known bucket narrows candidates to about one.
+- Efficiency: filling a batch costs a few hash evaluations per chunk, not a failed upload.
+- Simplicity: one leaf format and one address function, with CAC as the nonce-0 special case.
+- Isolation: the nonce is used for bucket placement only, so it never interacts with the data, its proofs or its encoding.
 
-**One chunk type.** HAC replaces CAC for leaf chunks. Intermediate chunks, which hold child addresses, use nonce 0 (plain CAC addresses until CAC is removed), since they are few and need no bucket steering.
+**Why two bytes.** A batch has at most $2^{16}$ buckets, so a 16-bit nonce can in principle reach any of them. In practice the search stops at the first free bucket, long before the field is exhausted, and the field only matters in the final fraction of a percent of a batch. A smaller field would cap the achievable fill. A larger one would add header bytes that are never used.
 
-**Payload untouched.** Data, span and BMT root are those of the plain content, so inclusion proofs and payload readers work as for CAC.
+**Why not the payload.** Any padding scheme must be agreed on by every reader and still leaves the chunk looking like data. A typed header field is explicit, fixed-length and fails fast on malformed input, as the SWIP-26 framework asks of types.
+
+**Still content addressed.** Anyone holding the content can recover the stored HAC by enumerating nonces. This enables riding on someone else's stamps; the nonce enables little else.
+
+**Hash first.** Retrieval starts from an address and unwraps content, so the format is sufficient and efficient for most uses. The reverse, given content find the chunk, is satisfied by the nonce search.
+
+**One chunk type.** HAC replaces CAC. Leaf chunks search the nonce; intermediate chunks are few and use nonce 0.
+
+### Migration Path
+
+Nodes should accept both CAC and HAC while CAC is deprecated. Uploaders should emit HAC with nonce 0 for intermediate chunks and a searched nonce for leaves. Once the network has moved, CAC is removed from the type table and its identifier is reserved.
 
 ## Backwards Compatibility
-HAC is a new type; SOC is unchanged. CAC is deprecated in favour of HAC with nonce 0 and removed in a later version. HAC addresses differ from legacy CAC addresses for the same content (42-byte preimage against 40), so existing CAC data stays addressable only until CAC is removed. Deployment requires the SWIP-26 typed wire format and a coordinated upgrade.
+HAC is a new type; SOC is unchanged. CAC is deprecated in favour of HAC with nonce 0 and removed in a later version. HAC addresses differ from legacy CAC addresses for the same content. Deployment requires the SWIP-26 typed wire format and a coordinated upgrade.
 
 ## Test Cases
 
-1. Address derivation vectors for fixed span, nonce and payload.
+Test cases should cover:
+
+1. Address vectors for fixed span, nonce and payload.
 2. Rejection after altering nonce, span or header length.
 3. Distinct HAC and CAC addresses for identical payloads.
-4. Nonce search reaching a target bucket at various bucket depths.
+4. Nonce search reaching a free bucket at various fill levels.
+5. Nonce 0 and nonce $2^{16}-1$ at the boundaries of the header field.
+6. Malformed headers: wrong type, unknown version, truncated nonce.
 
 ## Implementation
 
 1. Register type `0x02` in the Swarm Specifications.
 2. Implement HAC validation in the node.
-3. Add a chunker mode mining nonces for a batch's free buckets, recording them for re-stamping.
+3. Add a chunker mode mining nonces for free buckets.
+4. Teach stamping and re-stamping tools to read the nonce from the chunk header, so the record is optional.
+5. Deprecate CAC once clients accept HAC, then remove it.
 
 ## Security Considerations
 
-**Re-stamping cost.** Re-stamping requires the uploader to retain the nonce used per chunk address. Two bytes per chunk is cheap; alternatively the nonce is recomputable by search from content and address, or read from the retrieved chunk.
+**Re-stamping cost.** Re-stamping requires the uploader to retain the nonce used per chunk address. If the same address lands in a bucket that is already full in a new batch, the nonce cannot change without changing the address and every parent that references it, so such data is re-uploaded as a subtree rather than re-stamped in place. The nonce is also recoverable by search from content and address, so a lost record costs compute, not data.
 
-**Bucket targeting.** Nonce mining aims chunks at buckets, already possible with SOCs or padding; HAC adds no new placement power.
+**Deduplication.** The same content may exist at several addresses, one per nonce actually used. Independent uploaders of identical data will often store it twice. This is the price of bucket control, and it is bounded: an uploader that finds the content already stored under a known address can simply reference that chunk.
+
+**Bucket targeting.** Nonce search gives an uploader control over bucket placement. SOC identifiers and payload padding already allow this, so HAC adds no new capability. It makes the existing one cheap and honest.
+
+**Mining cost.** Each try is one `keccak256` over 42 bytes after a single BMT computation, so search cost is dominated by the hash rate, not by the data size.
 
 ## Copyright Waiver
 
