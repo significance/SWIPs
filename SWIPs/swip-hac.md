@@ -12,7 +12,7 @@ created: 2026-12-17
 A hash addressed chunk (HAC) is a BMT chunk whose address also commits to a 2-byte nonce, letting uploaders fill postage batch buckets without altering the payload.
 
 ## Abstract
-Within the SWIP-26 chunk type framework, HAC takes a new type id and a fixed-length header (type, version, span, nonce). Its address is the hash of span, nonce and BMT root. The nonce only steers the chunk into a postage batch bucket. HAC supersedes CAC, which is to be removed in its favour; HAC remains content addressed, since anyone holding the content can rebuild it by searching the nonce.
+Within the SWIP-26 chunk type framework, HAC takes a new type id and a fixed-length header (type, version, span, nonce). Its address is the hash of span, nonce and BMT root. The nonce only steers the chunk into a postage batch bucket. HAC is used for leaf chunks and remains content addressed, since anyone holding the content can rebuild it by searching the nonce.
 
 ## Motivation
 Postage batches are divided into buckets by address prefix. A CAC lands in a bucket fixed by its content, so the first full bucket ends a batch's usefulness long before its capacity is used.
@@ -259,7 +259,7 @@ An uploader fills a batch as follows:
 1. Split the data into 4096-byte leaves and compute each BMT root once.
 2. For each leaf, start at nonce 0 and compute the address.
 3. If the address falls in a bucket with a free slot, stamp it and record the nonce. Otherwise increment the nonce and repeat.
-4. Build the intermediate chunks over the leaf addresses with nonce 0.
+4. Build the intermediate chunks over the leaf addresses as plain CACs.
 
 Because the leaf addresses are fixed once chosen, the root reference commits to every nonce. A reader needs no extra information to fetch the data.
 
@@ -278,7 +278,7 @@ A receiver:
 The design choices prioritise:
 
 - Efficiency: filling a batch costs a few hash evaluations per chunk, not a failed upload.
-- Simplicity: one leaf format and one address function, with CAC as the nonce-0 special case.
+- Simplicity: one new leaf format and one address function, with CAC unchanged.
 - Isolation: the nonce is used for bucket placement only, so it never interacts with the data, its proofs or its encoding.
 
 **Why two bytes.** A batch has at most $2^{16}$ buckets, so a 16-bit nonce can in principle reach any of them. In practice the search stops at the first free bucket, long before the field is exhausted, and the field only matters in the final fraction of a percent of a batch. A smaller field would cap the achievable fill. A larger one would add header bytes that are never used.
@@ -289,14 +289,14 @@ The design choices prioritise:
 
 **Hash first.** Retrieval starts from an address and unwraps content, so the format is sufficient and efficient for most uses. The reverse, given content find the chunk, is satisfied by the nonce search.
 
-**One chunk type.** HAC replaces CAC. Leaf chunks search the nonce; intermediate chunks are few and use nonce 0.
+**Leaves only.** HAC replaces CAC at the leaf level. Intermediate chunks are few and need no bucket steering, so they remain CACs.
 
 ### Migration Path
 
-Nodes should accept both CAC and HAC while CAC is deprecated. Uploaders should emit HAC with nonce 0 for intermediate chunks and a searched nonce for leaves. Once the network has moved, CAC is removed from the type table and its identifier is reserved.
+Nodes should accept both CAC and HAC. Uploaders should emit HAC with a searched nonce for leaves and plain CAC for intermediate chunks.
 
 ## Backwards Compatibility
-HAC is a new type; SOC is unchanged. CAC is deprecated in favour of HAC with nonce 0 and removed in a later version. HAC addresses differ from legacy CAC addresses for the same content. Deployment requires the SWIP-26 typed wire format and a coordinated upgrade.
+HAC is a new type; CAC and SOC are unchanged. HAC addresses differ from CAC addresses for the same content. Deployment requires the SWIP-26 typed wire format and a coordinated upgrade. Existing CAC data stays retrievable and stampable. A node without HAC support rejects the unknown type at the wire level, so HAC uploads should wait until enough of the network has fully upgraded to hold and serve the chunks reliably.
 
 ## Test Cases
 
@@ -315,7 +315,7 @@ Test cases should cover:
 2. Implement HAC validation in the node.
 3. Add a chunker mode mining nonces for free buckets.
 4. Teach stamping and re-stamping tools to read the nonce from the chunk header, so the record is optional.
-5. Deprecate CAC once clients accept HAC, then remove it.
+5. Enable HAC leaves in uploaders once clients accept the type.
 
 ## Security Considerations
 
