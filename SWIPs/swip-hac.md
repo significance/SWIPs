@@ -56,7 +56,10 @@ $$\text{Address} = \mathcal{H}(\text{span} \,\|\, \text{nonce} \,\|\, \text{BMT}
 
 where $\mathcal{H}$ is `keccak256` and $\text{BMT}(\cdot)$ is the BMT root over the zero-padded 4096-byte payload. The preimage is 42 bytes, against 40 for CAC, so addresses differ.
 
-Figure adapted from The Book of Swarm (needs `tikz`, `trees`):
+![HAC address: span, nonce and BMT root hashed together](assets/swip-hac/hac-bmt.svg)
+
+<details>
+<summary>Figure source, adapted from The Book of Swarm (needs <code>tikz</code>, <code>trees</code>)</summary>
 
 ```latex
 % requires \usepackage{tikz} and \usetikzlibrary{trees}
@@ -200,7 +203,7 @@ mpdataext/.style={data,line width=.7pt}
         % child[mtedgeadj]
         child { node[mtnode] (3-15) {$H^3_{15}$}
                 % level 2
-          child { node[mtnode] {$H^3_{30}$} child[ellip] }
+          child { node[mtnode] {$H^2_{30}$} child[ellip] }
           % child[mtedgeadj]
           child { node[mtnode] (2-31) {$H^2_{31}$}
                 % level 1
@@ -230,6 +233,8 @@ mpdataext/.style={data,line width=.7pt}
  ;
 \end{tikzpicture}
 ```
+
+</details>
 
 ### Nonce Size
 A batch has at most $2^{16}$ buckets, so a 2-byte nonce is the ceiling. The uploader increments the nonce from 0 until the address lands in any bucket with a free slot.
