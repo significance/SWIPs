@@ -55,7 +55,7 @@ $$\text{Address} = \mathcal{H}(\text{span} \,\|\, \text{nonce} \,\|\, \text{BMT}
 
 where $\mathcal{H}$ is `keccak256` and $\text{BMT}(\cdot)$ is the BMT root over the zero-padded 4096-byte payload. The preimage is 42 bytes, against 40 for CAC, so addresses differ.
 
-![HAC address: span, nonce and BMT root hashed together](assets/swip-hac/hac-bmt.svg)
+![HAC address: span, nonce and BMT root hashed together](assets/swip-hac/hac-bmt.png)
 
 <details>
 <summary>Figure source, adapted from The Book of Swarm (needs <code>tikz</code>, <code>trees</code>)</summary>
